@@ -22,6 +22,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `recorder_info` in `Recorder::Rails::ControllerConcern` no longer includes
+  `meta:`. Meta comes from `recorder_meta` alone, through the
+  `set_recorder_meta` before_action. Code that read `recorder_info[:meta]`
+  calls `recorder_meta` instead.
+- Meta is computed where `set_recorder_meta` runs. `set_recorder_info` used to
+  store it as well, so the later of the two callbacks decided it. A controller
+  that moved `set_recorder_info` after its own before_action, by skipping it
+  and adding it again, moves `set_recorder_meta` the same way, or
+  `recorder_meta` runs before that before_action and its revisions record the
+  meta computed there.
+- `skip_before_action :set_recorder_meta` leaves meta unset, so revisions
+  written in that request have no meta unless something else sets it, such as
+  `Recorder.meta = {...}`. It used to change nothing, because
+  `set_recorder_info` set meta as well.
+- `Recorder::Rails::ControllerConcern#recorder_user_id` keeps the `id` of what
+  `current_user` returns when it responds to `id`, and the value itself
+  otherwise, such as an id or `nil`. An object that answers `id` only through
+  `method_missing`, without `respond_to_missing?`, is kept as it is, so the
+  revisions written in that request store a `nil` `user_id`. It used to give
+  its `id`. Define `respond_to_missing?` on it, or override
+  `recorder_user_id`. An `OpenStruct` without an `id` is kept the same way,
+  where `recorder_user_id` used to return `nil`. An object that does not implement `respond_to?` at all,
+  such as a `BasicObject` subclass without `method_missing`, makes
+  `recorder_user_id` raise `NoMethodError` on every request. It used to be
+  kept as the user, and the first save that wrote a revision raised
+  `NoMethodError` instead.
 - The `recorder:install` migration indexes `recorder_revisions` on
   `(item_type, item_id, created_at, id)`, as
   `index_recorder_revisions_on_item_and_created_at`, in place of
@@ -31,6 +57,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   deduplication no longer applies to its keys. Existing installs keep their
   index until they run the migration from
   `--with_index_by_item_and_created_at`.
+
+### Fixed
+
+- `Recorder::Rails::ControllerConcern` calls `recorder_meta` once per request,
+  from the `set_recorder_meta` before_action. It used to call it twice, so a
+  `recorder_meta` that queries the database or calls a service did that work
+  twice on every request, including requests that write nothing.
+- `Recorder::Rails::ControllerConcern#recorder_user_id` calls `current_user`
+  once per request. It used to call it twice whenever calling `id` on what it
+  returned raised `NoMethodError`, as for an id or a Hash, so a `current_user`
+  that looks the user up or decodes a token did that work twice on every
+  request.
+- A `NoMethodError` raised inside `current_user`, or inside the `id` of the
+  record it returns, propagates from `recorder_user_id`. The first used to run
+  `current_user` a second time before propagating. The second was swallowed and
+  the record itself kept as the user, which the revision stored as a `nil`
+  `user_id`.
 
 ## [2.0.0]
 
